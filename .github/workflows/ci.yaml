@@ -218,6 +218,8 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
 
     concurrency:
       group: ghcr-publish-${{ github.repository }}
@@ -241,6 +243,7 @@ jobs:
               --password-stdin
 
       - name: Publish verified architecture images
+        id: publish_image
         run: |
           set -euo pipefail
 
@@ -348,6 +351,50 @@ jobs:
                   .platform.architecture == "arm64"
                 )
               '
+
+          printf '%s\n' \
+            "image=$image" \
+            "digest=$index_digest" \
+            "version=$version" \
+            "revision=$revision" \
+            >> "$GITHUB_OUTPUT"
+
+      - name: Generate build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.publish_image.outputs.image }}
+          subject-digest: ${{ steps.publish_image.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Verify build provenance
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ steps.publish_image.outputs.image }}
+          DIGEST: ${{ steps.publish_image.outputs.digest }}
+          REVISION: ${{ steps.publish_image.outputs.revision }}
+        run: |
+          gh attestation verify \
+            "oci://$IMAGE@$DIGEST" \
+            --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yaml" \
+            --source-ref refs/heads/main \
+            --source-digest "$REVISION" \
+            --deny-self-hosted-runners
+
+      - name: Update release tags
+        env:
+          IMAGE: ${{ steps.publish_image.outputs.image }}
+          DIGEST: ${{ steps.publish_image.outputs.digest }}
+          VERSION: ${{ steps.publish_image.outputs.version }}
+          REVISION: ${{ steps.publish_image.outputs.revision }}
+        run: |
+          set -euo pipefail
+
+          image="$IMAGE"
+          version="$VERSION"
+          revision="$REVISION"
+          index_reference="$image@$DIGEST"
 
           current_main="$(git ls-remote --exit-code \
             "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" \
