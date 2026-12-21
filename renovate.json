@@ -44,6 +44,37 @@
         "/(^|\\/)caddy$/"
       ],
       "groupName": "Caddy builder and runtime"
+    },
+    {
+      "description": "Automerge non-major Caddy image updates",
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchPackageNames": [
+        "/(^|\\/)caddy$/"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "digest"
+      ],
+      "automerge": true
+    },
+    {
+      "description": "Automerge Cloudflare DNS module patch updates",
+      "matchDatasources": [
+        "go"
+      ],
+      "matchPackageNames": [
+        "github.com/caddy-dns/cloudflare"
+      ],
+      "matchUpdateTypes": [
+        "patch"
+      ],
+      "automerge": true
     }
-  ]
+  ],
+  "automergeType": "pr",
+  "platformAutomerge": true,
+  "automergeStrategy": "merge-commit"
 }
