@@ -1,0 +1,126 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - build/bootstrap
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    name: Build and verify (${{ matrix.arch }})
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Verify Git object format
+        run: |
+          git --version
+          git rev-parse --show-object-format
+          test "$(git rev-parse --show-object-format)" = sha256
+
+      - name: Build image
+        run: |
+          docker buildx build \
+            --platform linux/${{ matrix.arch }} \
+            --load \
+            --tag caddy-custom:ci \
+            .
+
+      - name: Verify image architecture
+        run: |
+          actual="$(docker image inspect \
+            --format '{{.Architecture}}' caddy-custom:ci)"
+          test "$actual" = "${{ matrix.arch }}"
+
+      - name: Verify Caddy version
+        run: |
+          docker run --rm \
+            --entrypoint /bin/sh caddy-custom:ci -ec '
+              caddy version
+              test "$(caddy version | cut -d " " -f1)" = "$CADDY_VERSION"
+            '
+
+      - name: Verify installed modules
+        run: |
+          set -euo pipefail
+
+          modules="$(docker run --rm \
+            --entrypoint caddy caddy-custom:ci list-modules)"
+
+          build_info="$(docker run --rm \
+            --entrypoint caddy caddy-custom:ci build-info)"
+
+          printf '%s\n' "$build_info"
+
+          while read -r module module_id; do
+            [[ -n "$module" ]] || continue
+
+            printf '%s\n' "$modules" |
+              grep -Fx -- "$module_id"
+
+            path="${module%@*}"
+            version="${module##*@}"
+
+            awk -v path="$path" -v version="$version" '
+              $1 == "dep" && $2 == path && $3 == version {
+                found = 1
+              }
+              END { exit !found }
+            ' <<< "$build_info"
+
+          done < modules.txt
+
+      - name: Verify Cloudflare DNS configuration
+        run: |
+          printf '%s\n' \
+            'example.com {' \
+            '    tls {' \
+            '        dns cloudflare {env.CF_API_TOKEN}' \
+            '    }' \
+            '    respond "OK"' \
+            '}' |
+          docker run --rm -i \
+            --entrypoint caddy caddy-custom:ci \
+            adapt --config /dev/stdin --adapter caddyfile
+
+      - name: HTTP smoke test
+        run: |
+          container="$(docker run -d --rm \
+            -p 127.0.0.1::8080 \
+            --entrypoint caddy caddy-custom:ci \
+            respond --listen :8080 --body OK)"
+
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
+
+          address="$(docker port "$container" 8080/tcp)"
+
+          response="$(curl --fail --silent --show-error \
+            --retry 10 --retry-connrefused \
+            "http://$address")"
+
+          test "$response" = OK

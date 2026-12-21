@@ -1,0 +1,38 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "docker:pinDigests",
+    "helpers:pinGitHubActionDigests"
+  ],
+  "enabledManagers": [
+    "dockerfile",
+    "github-actions",
+    "custom.regex"
+  ],
+  "automerge": false,
+  "customManagers": [
+    {
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^modules\\.txt$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\n)(?<depName>[^\\s@#]+)@(?<currentValue>v\\d+\\.\\d+\\.\\d+)[ \\t]+"
+      ],
+      "datasourceTemplate": "go",
+      "versioningTemplate": "semver"
+    }
+  ],
+  "packageRules": [
+    {
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "matchPackageNames": [
+        "/(^|\\/)caddy$/"
+      ],
+      "groupName": "Caddy builder and runtime"
+    }
+  ]
+}
