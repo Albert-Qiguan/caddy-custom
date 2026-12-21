@@ -154,6 +154,8 @@ jobs:
             --output "$archive" \
             caddy-custom:ci
 
+          chmod 0644 "$archive"
+
           docker run --rm \
             --cap-drop=ALL \
             --security-opt=no-new-privileges \
