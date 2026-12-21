@@ -170,6 +170,32 @@ jobs:
             --format table \
             --exit-code 0
 
+          sbom="$(mktemp)"
+          trap 'rm -f "$archive" "$sbom"' EXIT
+
+          docker run --rm \
+            --network none \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges \
+            --mount "type=bind,source=$archive,target=/scan/image.tar,readonly" \
+            --entrypoint trivy \
+            "$TRIVY_IMAGE" \
+            image \
+            --input /scan/image.tar \
+            --format spdx-json \
+            --offline-scan \
+            --disable-telemetry \
+            --skip-version-check \
+            > "$sbom"
+
+          jq -e '
+            .spdxVersion == "SPDX-2.3" and
+            (.packages | length > 0)
+          ' "$sbom" > /dev/null
+
+          printf 'SBOM packages: %s\n' \
+            "$(jq '.packages | length' "$sbom")"
+
           if [[ "$GITHUB_REF" == "refs/heads/main" ]] &&
              [[ "$GITHUB_EVENT_NAME" == "push" ||
                 "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
@@ -178,6 +204,7 @@ jobs:
             mkdir -p "$directory"
 
             gzip -1 < "$archive" > "$directory/image.tar.gz"
+            cp "$sbom" "$directory/sbom.spdx.json"
 
             docker image inspect \
               --format '{{.Id}}' caddy-custom:ci \
@@ -185,7 +212,7 @@ jobs:
 
             (
               cd "$directory"
-              sha256sum image.tar.gz > image.tar.gz.sha256
+              sha256sum image.tar.gz image.id sbom.spdx.json > checksums.sha256
             )
           fi
 
@@ -259,7 +286,7 @@ jobs:
 
             (
               cd "$directory"
-              sha256sum --check image.tar.gz.sha256
+              sha256sum --check checksums.sha256
             )
 
             expected_id="$(cat "$directory/image.id")"
@@ -355,6 +382,8 @@ jobs:
           printf '%s\n' \
             "image=$image" \
             "digest=$index_digest" \
+            "amd64_digest=${sources[0]##*@}" \
+            "arm64_digest=${sources[1]##*@}" \
             "version=$version" \
             "revision=$revision" \
             >> "$GITHUB_OUTPUT"
@@ -381,6 +410,45 @@ jobs:
             --source-ref refs/heads/main \
             --source-digest "$REVISION" \
             --deny-self-hosted-runners
+
+      - name: Attest AMD64 SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.publish_image.outputs.image }}
+          subject-digest: ${{ steps.publish_image.outputs.amd64_digest }}
+          sbom-path: ${{ runner.temp }}/caddy-images/caddy-image-amd64/sbom.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Attest ARM64 SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.publish_image.outputs.image }}
+          subject-digest: ${{ steps.publish_image.outputs.arm64_digest }}
+          sbom-path: ${{ runner.temp }}/caddy-images/caddy-image-arm64/sbom.spdx.json
+          push-to-registry: true
+          create-storage-record: false
+
+      - name: Verify platform SBOM attestations
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          IMAGE: ${{ steps.publish_image.outputs.image }}
+          AMD64_DIGEST: ${{ steps.publish_image.outputs.amd64_digest }}
+          ARM64_DIGEST: ${{ steps.publish_image.outputs.arm64_digest }}
+          REVISION: ${{ steps.publish_image.outputs.revision }}
+        run: |
+          set -euo pipefail
+
+          for digest in "$AMD64_DIGEST" "$ARM64_DIGEST"; do
+            gh attestation verify \
+              "oci://$IMAGE@$digest" \
+              --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yaml" \
+              --source-ref refs/heads/main \
+              --source-digest "$REVISION" \
+              --deny-self-hosted-runners \
+              --predicate-type https://spdx.dev/Document/v2.3
+          done
 
       - name: Update release tags
         env:
