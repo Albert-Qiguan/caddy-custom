@@ -147,24 +147,50 @@ jobs:
         env:
           TRIVY_IMAGE: ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
         run: |
-          archive="$(mktemp)"
-          trap 'rm -f "$archive"' EXIT
+          base="$(awk '$1 == "FROM" {image=$2} END {print image}' Dockerfile)"
+
+          printf '\n===== Official Caddy image =====\n'
+          printf '%s\n' "$base"
+
+          docker pull --platform "linux/${{ matrix.arch }}" "$base"
+          docker tag "$base" caddy-official:ci
+
+          archive_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$archive_dir"' EXIT
 
           docker image save \
-            --output "$archive" \
+            --output "$archive_dir/official.tar" \
+            caddy-official:ci
+
+          docker image save \
+            --output "$archive_dir/custom.tar" \
             caddy-custom:ci
 
-          chmod 0644 "$archive"
+          chmod 0644 "$archive_dir/"*.tar
 
           docker run --rm \
             --cap-drop=ALL \
             --security-opt=no-new-privileges \
-            --mount "type=bind,source=$archive,target=/scan/image.tar,readonly" \
-            --entrypoint trivy \
-            "$TRIVY_IMAGE" \
-            image \
-            --input /scan/image.tar \
-            --scanners vuln \
-            --disable-telemetry \
-            --format table \
-            --exit-code 0
+            --mount "type=bind,source=$archive_dir/official.tar,target=/scan/official.tar,readonly" \
+            --mount "type=bind,source=$archive_dir/custom.tar,target=/scan/custom.tar,readonly" \
+            --entrypoint /bin/sh \
+            "$TRIVY_IMAGE" -ec '
+              printf "\n===== Official Caddy =====\n"
+
+              trivy image \
+                --input /scan/official.tar \
+                --scanners vuln \
+                --disable-telemetry \
+                --format table \
+                --exit-code 0
+
+              printf "\n===== Custom Caddy =====\n"
+
+              trivy image \
+                --input /scan/custom.tar \
+                --scanners vuln \
+                --skip-db-update \
+                --disable-telemetry \
+                --format table \
+                --exit-code 0
+            '
