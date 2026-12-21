@@ -26,13 +26,26 @@
     {
       "customType": "regex",
       "managerFilePatterns": [
-        "/^\\.github\\/workflows\\/ci\\.yaml$/"
+        "/^\\.github\\/workflows\\/[^/]+\\.ya?ml$/"
       ],
       "matchStrings": [
         "TRIVY_IMAGE:[ \\t]+(?<depName>ghcr\\.io/aquasecurity/trivy):(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
       ],
       "datasourceTemplate": "docker",
       "versioningTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "Detect Ubuntu runners defined in build matrices",
+      "managerFilePatterns": [
+        "/^\\.github\\/workflows\\/[^/]+\\.ya?ml$/"
+      ],
+      "matchStrings": [
+        "(?:^|\\r?\\n)[ \\t]+runner:[ \\t]+(?<depName>ubuntu)-(?<currentValue>\\d+\\.\\d+(?:-arm)?)[ \\t]*(?:\\r?\\n|$)"
+      ],
+      "datasourceTemplate": "github-runners",
+      "versioningTemplate": "docker",
+      "depTypeTemplate": "github-runner"
     }
   ],
   "packageRules": [
@@ -72,6 +85,18 @@
         "patch"
       ],
       "automerge": true
+    },
+    {
+      "description": "Update Ubuntu runners together with manual review",
+      "matchDatasources": [
+        "github-runners"
+      ],
+      "matchPackageNames": [
+        "ubuntu"
+      ],
+      "groupName": "Ubuntu GitHub Actions runners",
+      "groupSlug": "github-actions-ubuntu-runners",
+      "automerge": false
     }
   ],
   "automergeType": "pr",
