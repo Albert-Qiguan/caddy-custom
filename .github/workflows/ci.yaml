@@ -142,3 +142,27 @@ jobs:
             "http://$address")"
 
           test "$response" = OK
+
+      - name: Scan image for vulnerabilities
+        env:
+          TRIVY_IMAGE: ghcr.io/aquasecurity/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+        run: |
+          archive="$(mktemp)"
+          trap 'rm -f "$archive"' EXIT
+
+          docker image save \
+            --output "$archive" \
+            caddy-custom:ci
+
+          docker run --rm \
+            --cap-drop=ALL \
+            --security-opt=no-new-privileges \
+            --mount "type=bind,source=$archive,target=/scan/image.tar,readonly" \
+            --entrypoint trivy \
+            "$TRIVY_IMAGE" \
+            image \
+            --input /scan/image.tar \
+            --scanners vuln \
+            --disable-telemetry \
+            --format table \
+            --exit-code 0
